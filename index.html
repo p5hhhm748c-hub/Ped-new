@@ -471,7 +471,8 @@ async function accPoll(){if(polling)return;polling=true;
  polling=false;if(dirty){dirty=false;accChanged()}else applyAccess()}
 let netA=null;
 async function pubA(o){try{await fetch(NTA,{method:'POST',body:JSON.stringify(o)})}catch(e){}}
-function myStatus(){if(FK||IS_OWNER)return 'ok';const d=CUR&&AS.dec[myId()];if(d&&d.d=='ban')return 'ban';if(d&&d.d=='ok')return 'ok';return GRP_OK()?'ok':'pend'}
+function myStatus(){if(FK||IS_OWNER)return 'ok';const d=CUR&&AS.dec[myId()];if(d&&d.d=='ban')return 'ban';if(d&&d.d=='ok')return 'ok';return (GRP_OK()||PER_OK())?'ok':'pend'}
+const PER_OK=()=>!!(CUR&&AS.per&&AS.per.i===myId()&&AS.per.x>Date.now());
 const GRP_OK=()=>!!(CUR&&AS.grp&&AS.grp.x>Date.now());
 const hasAccess=()=>!!CUR&&myStatus()=='ok';
 function accChanged(){asSave();const st=myStatus();if(PREVST&&PREVST!=st&&st=='ok')toast('🎉 Основатель открыл вам доступ');PREVST=st;applyAccess();if(!$('#rank').classList.contains('hide'))renderAdm()}
@@ -539,13 +540,19 @@ function renderWait(){const w=$('#wait');w.textContent='';const st=myStatus();
  const o=document.createElement('button');o.className='link';o.textContent='Выйти из аккаунта';o.onclick=()=>{sv('ped_cur','');location.reload()};
  if(st!='ban'){const cw=document.createElement('div');cw.style.marginTop='16px';
   const cl=document.createElement('div');cl.className='meta';cl.textContent='Есть код доступа от основателя? Вставь его сюда:';
-  const ci=document.createElement('input');ci.type='text';ci.placeholder='GRP.…';ci.autocomplete='off';ci.style.cssText='width:100%;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--tx);font:inherit';
+  const ci=document.createElement('input');ci.type='text';ci.placeholder='GRP.… или PER.…';ci.autocomplete='off';ci.style.cssText='width:100%;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--tx);font:inherit';
   const cb=document.createElement('button');cb.className='big sec';cb.style.marginTop='8px';cb.textContent='Войти по коду';
   cb.onclick=async()=>{cb.disabled=true;const ok=await applyCode(ci.value);cb.disabled=false;if(!ok)toast('Код не подходит или истёк')};
-  cw.append(cl,ci,cb);w.append(cw)}
+  cw.append(cl,ci,cb);w.append(cw);
+  const rq=document.createElement('div');rq.style.marginTop='16px';const rl=document.createElement('div');rl.className='meta';rl.textContent='Твой код заявки — отправь его основателю (Накамото) в личку, он пришлёт тебе личный код:';
+  const rv=document.createElement('input');rv.type='text';rv.readOnly=true;rv.value=myId();rv.style.cssText='width:100%;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--tx);font:inherit';rv.onclick=()=>rv.select();
+  const rc=document.createElement('button');rc.className='link';rc.textContent='Копировать код заявки';rc.onclick=()=>toast(copyTxt(myId())?'Скопировано':'Выдели и скопируй вручную');
+  rq.append(rl,rv,rc);w.append(rq)}
  w.append(b,document.createElement('br'),o);founderBox(w)}
 /* общий код доступа: работает без ntfy, подпись проверяется на устройстве */
-async function applyCode(v){v=String(v||'').trim().replace(/\s+/g,'');if(!SUB||v.slice(0,4)!=='GRP.')return false;v=v.slice(4);if(v.length<100||v.length>140)return false;
+async function applyCode(v){v=String(v||'').trim().replace(/\s+/g,'');if(!SUB)return false;
+ if(v.slice(0,4)==='PER.'){v=v.slice(4);const x=v.slice(0,8),sg=v.slice(8);if(!/^[0-9a-z]{8}$/.test(x)||!CUR)return false;const exp=parseInt(x,36);if(!(exp>Date.now()))return false;if(!await verifySig('per|'+myId()+'|'+x,sg))return false;AS.per={i:myId(),x:exp};asSave();sv('ped2_as',AS);accChanged();return true}
+ if(v.slice(0,4)!=='GRP.')return false;v=v.slice(4);if(v.length<100||v.length>140)return false;
  const tag=v.slice(0,8),x=v.slice(8,16),sg=v.slice(16);if(!/^[\w-]{8}$/.test(tag)||!/^[0-9a-z]{8}$/.test(x))return false;
  const exp=parseInt(x,36);if(!(exp>Date.now()))return false;if(!await verifySig('grp|'+tag+'|'+x,sg))return false;
  AS.grp={t:tag,x:exp};asSave();sv('ped2_as',AS);accChanged();return true}
@@ -574,8 +581,15 @@ function renderAdm(){
  const me=CUR?myId():'';if(me)delete U[me];
  const list=Object.values(U),pend=list.filter(u=>stOf(u.i)=='pend').length,act=list.filter(u=>Date.now()-u.t<864e5).length;
  box.append(elx('div','meta','Участников: '+list.length+' · ожидают доступа: '+pend+' · заходили за 24 ч: '+act+' · это видишь только ты'));
+ const rf=elx('button','link','🔄 Обновить список');rf.onclick=async()=>{rf.disabled=true;await accPoll();rf.disabled=false;renderAdm();toast('Заявок из канала: '+Object.keys(AS.regs).length)};
+ box.append(elx('div','meta','Канал заявок: '+(netA===false?'нет связи с ntfy.sh':netA?'на связи':'проверяется')+'. Если список пуст — студенты не успели отправить заявку или канал не доставил; используй код заявки или общий код ниже.'),rf);
  if(!FK){box.append(elx('div','meta','Чтобы одобрять доступ и создавать ссылки, введи код основателя.'));founderBox(box)}
  else{
+  const ph=elx('div',null,'👤 Одобрить по коду заявки');ph.style.cssText='font-weight:700;margin-top:10px';box.append(ph);
+  box.append(elx('div','meta','Студент на экране ожидания видит «код заявки» и присылает его тебе. Вставь сюда — получишь личный код, отправь ему обратно. Работает без интернет-канала.'));
+  const pi=elx('input');pi.type='text';pi.placeholder='Код заявки студента';pi.style.cssText='width:100%;padding:10px 12px;margin-top:6px;border:1px solid var(--ln);border-radius:8px;background:var(--card);color:var(--tx);font:inherit';box.append(pi);
+  const pb=elx('button','big sec','Создать личный код');pb.style.marginTop='6px';box.append(pb);const po=elx('textarea');po.readOnly=true;po.style.cssText='display:none;width:100%;height:76px;margin-top:6px;font:12px monospace;background:var(--card);color:var(--tx);border:1px solid var(--ln);border-radius:8px';po.onclick=()=>po.select();box.append(po);
+  pb.onclick=async()=>{const id=pi.value.trim();if(!id||id.length>80)return toast('Вставь код заявки');const x=(Date.now()+120*864e5).toString(36).padStart(8,'0');const code='PER.'+x+await signRaw('per|'+id+'|'+x);po.value=code;po.style.display='block';try{decide(id,'ok')}catch(e){}toast(copyTxt(code)?'Личный код скопирован — отправь студенту':'Скопируй код из поля')};
   const gh=elx('div',null,'🔑 Общий код доступа для группы');gh.style.cssText='font-weight:700;margin-top:10px';box.append(gh);
   box.append(elx('div','meta','Отправь этот код студентам в чат группы. На экране ожидания они вставляют его и сразу заходят. Действует 120 дней. Работает без канала одобрений.'));
   const gb=elx('button','big sec','➕ Создать новый код');gb.style.marginTop='6px';gb.onclick=mkGroup;box.append(gb);
